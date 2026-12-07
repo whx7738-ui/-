@@ -32,7 +32,7 @@ except Exception:
 class AutoPC28App:
     def __init__(self, root):
         self.root = root
-        self.root.title(f"凉猫加拿大1323  v{APP_VERSION}")
+        self.root.title(f"凉猫加拿大  v{APP_VERSION}")
         self.root.geometry("900x1020")
         self.root.configure(bg="#1e1e2e")
         self.root.resizable(False, False)
