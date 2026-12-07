@@ -19,7 +19,7 @@ from datetime import datetime
 # ===================== 请修改这里 =====================
 APP_VERSION = "1.2.0"   # 每次发布新功能就改这个版本号
 # 你的 GitHub 仓库 raw 根目录（末尾必须有 /）
-GITHUB_RAW_BASE = "https://raw.githubusercontent.com/whx7738-ui/-/refs/heads/main/%E5%87%89%E7%8C%AB%E5%8A%A0%E6%8B%BF%E5%A4%A7/"
+GITHUB_RAW_BASE = "https://raw.githubusercontent.com/whx7738-ui/-/main/"
 # ====================================================
 
 try:
