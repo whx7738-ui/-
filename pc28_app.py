@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """
 凉猫加拿大 PC28 高置信度预测
-- 多开奖源自动切换（不再依赖 pc28.world 多期接口）
+- 多开奖源自动切换
 - GitHub 自动检查/下载更新
+- 大小单双：赢输 + 实际开出期数
 """
 
 import tkinter as tk
@@ -13,14 +14,12 @@ import time
 import json
 import os
 import sys
-import hashlib
 from datetime import datetime
 
-# ===================== 请修改这里 =====================
-APP_VERSION = "1.2.0"   # 每次发布新功能就改这个版本号
-# 你的 GitHub 仓库 raw 根目录（末尾必须有 /）
-GITHUB_RAW_BASE = "https://raw.githubusercontent.com/whx7738-ui/-/refs/heads/main/pc28_app.py"
-# ====================================================
+# ===================== 配置 =====================
+APP_VERSION = "1.2.1"
+GITHUB_RAW_BASE = "https://raw.githubusercontent.com/whx7738-ui/-/main/"
+# ===============================================
 
 try:
     import winsound
@@ -54,18 +53,16 @@ class AutoPC28App:
         self.size_lose_streak = 0
         self.backtest_done = False
         self._lock = threading.Lock()
-        self.local_buffer = []  # 本地缓存最近开奖，用于构建历史窗口
+        self.local_buffer = []
 
         self.load_history()
         self.setup_ui()
         self.root.protocol("WM_DELETE_WINDOW", self.on_close)
 
-        # 启动时检查更新 + 回测 + 自动刷新
         threading.Thread(target=self.check_update_silent, daemon=True).start()
         self.start_backfill()
         self.start_auto()
 
-    # ---------------- 历史读写 ----------------
     def load_history(self):
         if os.path.exists(self.history_file):
             try:
@@ -97,9 +94,8 @@ class AutoPC28App:
         except Exception:
             pass
 
-    # ---------------- UI ----------------
     def setup_ui(self):
-        tk.Label(self.root, text="凉猫加拿大1323232", font=("Microsoft YaHei", 17, "bold"),
+        tk.Label(self.root, text="凉猫加拿大", font=("Microsoft YaHei", 17, "bold"),
                  bg=self.bg, fg=self.accent).pack(pady=(10, 2))
         tk.Label(self.root, text=f"v{APP_VERSION}  ·  凉猫",
                  font=("Microsoft YaHei", 9), bg=self.bg, fg="#a6adc8").pack(pady=(0, 8))
@@ -188,47 +184,30 @@ class AutoPC28App:
                   bg="#45475a", fg=self.text, relief="flat", padx=14, pady=5,
                   command=self.clear_history).pack(side="left", padx=5)
 
-    # ---------------- 多开奖源 ----------------
     def _normalize_item(self, raw):
-        """统一成内部格式：nbr, time, sum, combo, odd, big"""
         try:
             nbr = str(raw.get("nbr") or raw.get("issue") or raw.get("qihao") or "")
-            if not nbr or nbr.startswith("9000"):  # 过滤假数据
+            if not nbr or nbr.startswith("9000"):
                 return None
-
-            # 时间和值
             t = raw.get("time") or ""
             date = raw.get("date") or ""
             if date and t and " " not in t:
                 time_str = f"{date} {t}"
             else:
                 time_str = t or raw.get("opentime") or ""
-
-            # sum
             s = raw.get("sum") or raw.get("num") or raw.get("total")
             if s is None and raw.get("number"):
                 parts = str(raw["number"]).replace("=", "+").split("+")
                 s = sum(int(x) for x in parts[:3] if x.strip().isdigit())
             s = int(s)
-
-            # combo
             combo = raw.get("combination") or raw.get("combo") or ""
             if not combo:
                 size = "大" if s >= 14 else "小"
                 parity = "单" if s % 2 == 1 else "双"
                 combo = size + parity
-
             odd = combo.endswith("单") or (s % 2 == 1)
             big = combo.startswith("大") or (s >= 14)
-
-            return {
-                "nbr": nbr,
-                "time": time_str,
-                "sum": s,
-                "combo": combo,
-                "odd": odd,
-                "big": big,
-            }
+            return {"nbr": nbr, "time": time_str, "sum": s, "combo": combo, "odd": odd, "big": big}
         except Exception:
             return None
 
@@ -257,7 +236,6 @@ class AutoPC28App:
         return items if items else None
 
     def fetch_from_pc28world_latest(self):
-        """仅最新一期（免Key）"""
         url = "https://pc28.world/api/v1/draws/latest"
         resp = requests.get(url, timeout=5)
         data = resp.json()
@@ -274,37 +252,30 @@ class AutoPC28App:
         return [it] if it else None
 
     def fetch_data(self, limit=30):
-        """多源尝试，返回『最新在前』的列表"""
         sources = [
             ("pc28.help", lambda: self.fetch_from_pc28help(limit)),
             ("kj.pc28.im", lambda: self.fetch_from_kjpc28im(limit)),
             ("pc28.world(latest)", self.fetch_from_pc28world_latest),
         ]
-        last_err = None
         for name, fn in sources:
             try:
                 items = fn()
                 if items and len(items) >= 1:
-                    # 合并进本地缓冲
                     self._merge_buffer(items)
-                    # 优先返回缓冲里足够长的历史
                     if len(self.local_buffer) >= min(10, limit):
                         return self.local_buffer[:limit]
                     return items
-            except Exception as e:
-                last_err = e
+            except Exception:
                 continue
         return None
 
     def _merge_buffer(self, items):
-        """把新数据合并进本地缓冲，按期号去重，最新在前"""
         by_nbr = {str(x["nbr"]): x for x in self.local_buffer}
         for it in items:
             by_nbr[str(it["nbr"])] = it
         merged = sorted(by_nbr.values(), key=lambda x: int(x["nbr"]), reverse=True)
         self.local_buffer = merged[:200]
 
-    # ---------------- 核心预测 ----------------
     def get_dual_group(self, single):
         mapping = {
             "大单": "大单 + 小双",
@@ -320,12 +291,10 @@ class AutoPC28App:
         S1, S2, S3 = window[0]["sum"], window[1]["sum"], window[2]["sum"]
         T = 0.5 * S1 + 0.3 * S2 + 0.2 * S3
         size = "大" if T >= 13.5 else "小"
-
         force_reverse = False
         if size_lose_streak >= 3:
             size = "小" if size == "大" else "大"
             force_reverse = True
-
         odd_count = sum(1 for i in window[:10] if i["odd"])
         even_count = 10 - odd_count
         if odd_count > 5.5:
@@ -335,7 +304,6 @@ class AutoPC28App:
         else:
             last = "单" if window[0]["odd"] else "双"
             parity = "双" if last == "单" else "单"
-
         predict = size + parity
         omit = {"大单": 0, "大双": 0, "小单": 0, "小双": 0}
         for item in window:
@@ -344,7 +312,6 @@ class AutoPC28App:
                 if k == combo:
                     break
                 omit[k] += 1
-
         high_confidence = False
         reason = []
         if abs(T - 13.5) >= 1.8:
@@ -356,10 +323,8 @@ class AutoPC28App:
         if force_reverse:
             high_confidence = True
             reason.append("已触发连错反转")
-
         r = (S1 + S2 + S3) % 3
         r_note = {0: "余0→优先小", 1: "余1→优先大", 2: "余2→正常"}[r]
-
         return {
             "T": round(T, 2),
             "size": size,
@@ -391,7 +356,6 @@ class AutoPC28App:
         result.update(core)
         return result
 
-    # ---------------- 回测补足 100 把 ----------------
     def start_backfill(self):
         threading.Thread(target=self.backfill_task, daemon=True).start()
 
@@ -456,7 +420,6 @@ class AutoPC28App:
                 self.save_history()
             return len(records)
 
-    # ---------------- 统计 ----------------
     def update_accuracy(self):
         with self._lock:
             bet_history = [h for h in self.history if h.get("bet", True)]
@@ -475,9 +438,22 @@ class AutoPC28App:
         combo_correct = dual_win = dual_lose = 0
         best_win = best_lose = cur_win = cur_lose = 0
         size_best_win = size_best_lose = size_cur_win = size_cur_lose = 0
+        da_open = xiao_open = 0
+        dan_open = shuang_open = 0
 
         for h in bet_history:
             pred, actual = h["predict"], h["actual"]
+
+            # 实际开出次数
+            if actual[0] == "大":
+                da_open += 1
+            else:
+                xiao_open += 1
+            if actual[1] == "单":
+                dan_open += 1
+            else:
+                shuang_open += 1
+
             if h.get("combo_correct"):
                 combo_correct += 1
                 cur_win += 1
@@ -531,10 +507,10 @@ class AutoPC28App:
             f"累计出手：第 {total} 把\n"
             f"组合正确：{combo_correct}/{total} ({combo_rate:.1f}%)\n"
             f"双组累积：赢{dual_win}  输{dual_lose} ({dual_rate:.1f}%)\n"
-            f"大：赢{da_win}  输{da_lose}\n"
-            f"小：赢{xiao_win}  输{xiao_lose}\n"
-            f"单：赢{dan_win}  输{dan_lose}\n"
-            f"双：赢{shuang_win}  输{shuang_lose}"
+            f"大：赢{da_win} 输{da_lose} | 开了{da_open}期\n"
+            f"小：赢{xiao_win} 输{xiao_lose} | 开了{xiao_open}期\n"
+            f"单：赢{dan_win} 输{dan_lose} | 开了{dan_open}期\n"
+            f"双：赢{shuang_win} 输{shuang_lose} | 开了{shuang_open}期"
         )
         color = self.success if combo_rate >= 55 else (self.warning if combo_rate >= 48 else self.danger)
         self.acc_label.config(text=text, fg=color)
@@ -687,7 +663,6 @@ class AutoPC28App:
             self.update_accuracy()
             self.hist_text.config(text="暂无记录")
 
-    # ---------------- GitHub 自动更新 ----------------
     def check_update_silent(self):
         try:
             self._do_check_update(silent=True)
@@ -700,7 +675,7 @@ class AutoPC28App:
     def _do_check_update(self, silent=True):
         if "你的用户名" in GITHUB_RAW_BASE:
             if not silent:
-                messagebox.showinfo("提示", "请先在代码里把 GITHUB_RAW_BASE 改成你自己的仓库地址")
+                messagebox.showinfo("提示", "请先配置 GITHUB_RAW_BASE")
             return
         try:
             ver_url = GITHUB_RAW_BASE + "version.txt"
@@ -715,15 +690,13 @@ class AutoPC28App:
                     messagebox.showinfo("更新", f"已是最新版本 v{APP_VERSION}")
                 return
 
-            if silent:
-                # 静默有更新时弹一次
-                def ask():
-                    if messagebox.askyesno("发现新版本", f"远程版本：{remote_ver}\n当前版本：{APP_VERSION}\n\n是否立即更新并重启？"):
-                        self._download_and_restart(remote_ver)
-                self.root.after(0, ask)
-            else:
+            def ask():
                 if messagebox.askyesno("发现新版本", f"远程版本：{remote_ver}\n当前版本：{APP_VERSION}\n\n是否立即更新并重启？"):
                     self._download_and_restart(remote_ver)
+            if silent:
+                self.root.after(0, ask)
+            else:
+                ask()
         except Exception as e:
             if not silent:
                 messagebox.showerror("更新失败", str(e))
@@ -735,7 +708,6 @@ class AutoPC28App:
             if r.status_code != 200:
                 messagebox.showerror("更新失败", "下载主程序失败")
                 return
-            # 写到当前脚本同目录
             script_path = os.path.abspath(sys.argv[0])
             bak_path = script_path + ".bak"
             try:
@@ -757,7 +729,6 @@ class AutoPC28App:
             self.running = False
         except Exception:
             pass
-        # 退出自动清空历史
         try:
             with self._lock:
                 self.history = []
