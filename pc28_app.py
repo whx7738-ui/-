@@ -99,7 +99,7 @@ class AutoPC28App:
 
     # ---------------- UI ----------------
     def setup_ui(self):
-        tk.Label(self.root, text="凉猫加拿大", font=("Microsoft YaHei", 17, "bold"),
+        tk.Label(self.root, text="凉猫加拿大1323232", font=("Microsoft YaHei", 17, "bold"),
                  bg=self.bg, fg=self.accent).pack(pady=(10, 2))
         tk.Label(self.root, text=f"v{APP_VERSION}  ·  凉猫",
                  font=("Microsoft YaHei", 9), bg=self.bg, fg="#a6adc8").pack(pady=(0, 8))
